@@ -1,0 +1,152 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+data:
+  # --- FRONTEND CODE (index.html) ---
+  index.html: |
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="UTF-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <title>K8s App</title>
+      <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+      <style>
+        body { background-color: #f8f9fa; display: flex; align-items: center; justify-content: center; height: 100vh; }
+        .card { width: 400px; padding: 20px; border-radius: 15px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); }
+        .nav-tabs { margin-bottom: 20px; }
+      </style>
+    </head>
+    <body>
+
+    <div class="card">
+      <h3 class="text-center mb-4">Kubernetes App</h3>
+      
+      <ul class="nav nav-tabs" id="myTab" role="tablist">
+        <li class="nav-item" role="presentation">
+          <button class="nav-link active" id="signin-tab" data-bs-toggle="tab" data-bs-target="#signin" type="button">Sign In</button>
+        </li>
+        <li class="nav-item" role="presentation">
+          <button class="nav-link" id="signup-tab" data-bs-toggle="tab" data-bs-target="#signup" type="button">Sign Up</button>
+        </li>
+      </ul>
+
+      <div class="tab-content" id="myTabContent">
+        
+        <div class="tab-pane fade show active" id="signin">
+          <form action="/api/signin" method="post">
+            <div class="mb-3">
+              <label class="form-label">Username</label>
+              <input type="text" name="username" class="form-control" required>
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Password</label>
+              <input type="password" name="password" class="form-control" required>
+            </div>
+            <button type="submit" class="btn btn-primary w-100">Login</button>
+          </form>
+        </div>
+
+        <div class="tab-pane fade" id="signup">
+          <form action="/api/signup" method="post">
+            <div class="mb-3">
+              <label class="form-label">Username</label>
+              <input type="text" name="username" class="form-control" required>
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Password</label>
+              <input type="password" name="password" class="form-control" required>
+            </div>
+            <button type="submit" class="btn btn-success w-100">Register</button>
+          </form>
+        </div>
+
+      </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    </body>
+    </html>
+
+  # --- BACKEND CODE (app.py) ---
+  app.py: |
+    from flask import Flask, request, jsonify
+    import psycopg2, redis, os
+
+    app = Flask(__name__)
+
+    # Database Connection
+    def get_db_connection():
+        conn = psycopg2.connect(
+            host="postgres-0.postgres.default.svc.cluster.local",
+            user="postgres",
+            password=os.getenv('DB_PASS'),
+            dbname="postgres"
+        )
+        return conn
+
+    # Initialize DB Table
+    def init_db():
+        try:
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute("CREATE TABLE IF NOT EXISTS users (id SERIAL PRIMARY KEY, username VARCHAR(50) UNIQUE, password VARCHAR(50));")
+            conn.commit()
+            cur.close()
+            conn.close()
+            print("Database initialized successfully.")
+        except Exception as e:
+            print(f"DB Init Error: {e}")
+
+    # Redis Connection
+    r = redis.Redis(host='redis-0.redis.default.svc.cluster.local', port=6379, password=os.getenv('REDIS_PASS'))
+
+    # Run DB Init on Startup
+    init_db()
+
+    @app.route('/api/signup', methods=['POST'])
+    def signup():
+        user = request.form['username']
+        pw = request.form['password']
+        
+        try:
+            # 1. Save to Postgres
+            conn = get_db_connection()
+            cur = conn.cursor()
+            cur.execute("INSERT INTO users (username, password) VALUES (%s, %s)", (user, pw))
+            conn.commit()
+            cur.close()
+            conn.close()
+            
+            # 2. Cache in Redis
+            r.set(user, "active")
+            
+            return f"<h2 style='color:green'>Success! User {user} registered. <a href='/'>Go back</a></h2>"
+        except Exception as e:
+            return f"<h2 style='color:red'>Error: {e}</h2>"
+
+    @app.route('/api/signin', methods=['POST'])
+    def signin():
+        user = request.form['username']
+        pw = request.form['password']
+        
+        # 1. Check Redis first (Optional Cache Check)
+        if r.exists(user):
+            print(f"User {user} found in Redis cache")
+
+        # 2. Check Postgres
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM users WHERE username = %s AND password = %s", (user, pw))
+        account = cur.fetchone()
+        cur.close()
+        conn.close()
+
+        if account:
+            return f"<h2 style='color:green'>Welcome back, {user}! (Login Successful)</h2>"
+        else:
+            return f"<h2 style='color:red'>Invalid credentials. <a href='/'>Try again</a></h2>"
+
+    if __name__ == '__main__':
+        app.run(host='0.0.0.0', port=5000)

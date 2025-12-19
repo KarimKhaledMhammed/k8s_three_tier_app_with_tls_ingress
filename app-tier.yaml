@@ -1,0 +1,98 @@
+# app-tier.yaml
+# --- BACKEND ---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+      - name: backend
+        image: python:3.9-slim
+        # Install dependencies and run the app.py from ConfigMap
+        command: ["/bin/sh", "-c"]
+        args: ["pip install flask psycopg2-binary redis && python /app/app.py"]
+        env:
+        - name: DB_PASS
+          valueFrom:
+             secretKeyRef:
+               name: app-secrets
+               key: DB_PASSWORD
+        - name: REDIS_PASS
+          valueFrom:
+             secretKeyRef:
+               name: app-secrets
+               key: REDIS_PASSWORD
+        volumeMounts:
+        - name: code-volume
+          mountPath: /app
+        ports:
+        - containerPort: 5000
+      volumes:
+      - name: code-volume
+        configMap:
+          name: app-config
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-service
+spec:
+  selector:
+    app: backend
+  ports:
+    - protocol: TCP
+      port: 5000
+      targetPort: 5000
+
+# --- FRONTEND ---
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+      - name: nginx
+        image: nginx:alpine
+        volumeMounts:
+        - name: html-volume
+          mountPath: /usr/share/nginx/html
+      volumes:
+      - name: html-volume
+        configMap:
+          name: app-config
+          items:
+          - key: index.html
+            path: index.html
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-service
+spec:
+  selector:
+    app: frontend
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 80
