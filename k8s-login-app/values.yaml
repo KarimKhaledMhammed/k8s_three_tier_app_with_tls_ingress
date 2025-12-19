@@ -1,0 +1,23 @@
+# values.yaml
+global:
+  domain: "myapp.local"
+
+secret:
+  dbPassword: "mypassword123"
+  redisPassword: "redispassword123"
+
+postgres:
+  image: "postgres:13"
+  storage: "1Gi"
+
+redis:
+  image: "redis:alpine"
+  storage: "1Gi"
+
+backend:
+  image: "python:3.9-slim"
+  replicas: 1
+
+frontend:
+  image: "nginx:alpine"
+  replicas: 1
